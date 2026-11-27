@@ -2,6 +2,7 @@
 //! related parsing/encoding/creation.
 
 use crate::bencode::BencodeElem;
+use crate::util::ByteBuffer;
 use crate::LavaTorrentError;
 use itertools::Itertools;
 use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
@@ -241,9 +242,16 @@ impl Torrent {
     /// [BEP 3](http://bittorrent.org/beps/bep_0003.html).
     ///
     /// Note that the calculated info hash is not cached.
-    /// So if this method is called multiple times, multiple
+    /// So if the method is called multiple times, multiple
     /// calculations will be performed. To avoid that, the
     /// caller should cache the return value as needed.
+    ///
+    /// For a parsed `Torrent` this equals the hash reported by torrent
+    /// clients (`hashString`), because `extra_fields` /
+    /// `extra_info_fields` keep the original `name` / `path` values.
+    /// A torrent whose `path` has empty components is an exception:
+    /// `PathBuf` drops them, so use
+    /// [`info_hash_from_bytes()`](Self::info_hash_from_bytes()) for those.
     pub fn info_hash(&self) -> String {
         format!("{:x}", Sha1::digest(self.construct_info().encode()))
     }
@@ -257,6 +265,58 @@ impl Torrent {
     /// caller should cache the return value as needed.
     pub fn info_hash_bytes(&self) -> Vec<u8> {
         Sha1::digest(self.construct_info().encode()).to_vec()
+    }
+
+    /// Calculate the info hash from the raw bytes of a *.torrent* file:
+    /// SHA1 of the original bencoded `info` dictionary, i.e. exactly what
+    /// torrent clients report as `hashString`.
+    ///
+    /// This does not require parsing the whole torrent, and it is exact for
+    /// every file, unlike [`info_hash()`](Self::info_hash()) which depends on
+    /// re-encoding.
+    pub fn info_hash_from_bytes<B>(bytes: B) -> Result<String, LavaTorrentError>
+    where
+        B: AsRef<[u8]>,
+    {
+        Ok(format!("{:x}", Sha1::digest(Self::extract_info_bytes(bytes.as_ref())?)))
+    }
+
+    /// Byte span of the top-level `info` value in `bytes`.
+    fn extract_info_bytes(bytes: &[u8]) -> Result<&[u8], LavaTorrentError> {
+        let mut buf = ByteBuffer::new(bytes);
+
+        if buf.peek() != Some(&b'd') {
+            return Err(LavaTorrentError::MalformedTorrent(Cow::Borrowed(
+                "Torrent's top-level element is not a dictionary.",
+            )));
+        }
+        buf.advance(1);
+
+        // bencode elements are self-delimiting, so the positions before and
+        // after the value give its exact byte span. Anything after the
+        // top-level dict is ignored, as in `read_from_bytes()`.
+        while buf.peek() != Some(&b'e') {
+            let key = match BencodeElem::decode_bytes(&mut buf)? {
+                BencodeElem::Bytes(k) => k,
+                _ => {
+                    return Err(LavaTorrentError::MalformedBencode(Cow::Borrowed(
+                        "Non-string dictionary key.",
+                    )));
+                }
+            };
+
+            let value_start = buf.pos();
+            BencodeElem::parse(&mut buf)?;
+            let value_end = buf.pos();
+
+            if key == b"info" {
+                return Ok(&bytes[value_start..value_end]);
+            }
+        }
+
+        Err(LavaTorrentError::MalformedTorrent(Cow::Borrowed(
+            r#""info" does not exist."#,
+        )))
     }
 
     /// Calculate the `Torrent`'s magnet link as defined in
@@ -540,6 +600,49 @@ mod torrent_tests {
             torrent.info_hash(),
             "074f42efaf8267f137f114f722d4e7d1dcbfbda5".to_owned(),
         );
+    }
+
+    #[test]
+    fn info_hash_from_bytes_not_a_dict() {
+        match Torrent::info_hash_from_bytes(b"l4:infod6:lengthi1000e") {
+            Err(LavaTorrentError::MalformedTorrent(m)) => {
+                assert_eq!(m, "Torrent's top-level element is not a dictionary.");
+            }
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn info_hash_from_bytes_missing_info() {
+        match Torrent::info_hash_from_bytes(b"d8:announce18:http://tr/announcee") {
+            Err(LavaTorrentError::MalformedTorrent(m)) => {
+                assert_eq!(m, r#""info" does not exist."#);
+            }
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn info_hash_from_bytes_matches_hashstring() {
+        for (path, hash) in [
+            ("tests/files/tails-amd64-3.6.1.torrent", "a2a8d9b1ba0b1ac3d1ffa8062e02c0f9c23de31a"),
+            (
+                "tests/files/ubuntu-16.04.4-desktop-amd64.iso.torrent",
+                "778ce280b595e57780ff083f2eb6f897dfa4a4ee",
+            ),
+            ("tests/files/utf8-keys.torrent", "2c4d3e684f0946c62f5b7bb60c78eec045e6ecd2"),
+        ] {
+            let bytes = std::fs::read(path).unwrap();
+            assert_eq!(
+                Torrent::info_hash_from_bytes(&bytes).unwrap(),
+                hash.to_owned(),
+            );
+            // re-encoding a parsed torrent must reproduce the original info dict
+            assert_eq!(
+                Torrent::read_from_bytes(&bytes).unwrap().info_hash(),
+                hash.to_owned(),
+            );
+        }
     }
 
     #[test]

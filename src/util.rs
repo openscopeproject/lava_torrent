@@ -150,6 +150,7 @@ mod util_tests {
                 "tests/files/symlink",
                 "tests/files/tails-amd64-3.6.1.torrent",
                 "tests/files/ubuntu-16.04.4-desktop-amd64.iso.torrent",
+                "tests/files/utf8-keys.torrent",
                 // no [.hidden]
             ]
             .iter()

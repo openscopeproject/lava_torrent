@@ -53,10 +53,13 @@ impl File {
         let mut key = "path.utf-8";
         if !dict.contains_key(key) {
             key = "path";
-        } else {
-            dict.remove("path");
         }
-        match dict.remove(key) {
+        // `path.utf-8` is read, not removed: keeping both keys in `dict`
+        // preserves the original values in `extra_fields`, so re-encoding
+        // (e.g. `info_hash()`) reproduces the torrent's info dict byte for byte.
+        // Without `path.utf-8` the plain `path` is fully represented by
+        // `self.path`, so it is removed as before.
+        let result = match dict.get(key) {
             Some(BencodeElem::List(list)) => {
                 if list.is_empty() {
                     return Err(LavaTorrentError::MalformedTorrent(Cow::Borrowed(
@@ -70,7 +73,7 @@ impl File {
                             // must be sanitized. This sanitizing step must
                             // happen after normalizing overlong UTF-8 encodings."
                             // Rust rejects overlong encodings, so no need to normalize.
-                            if (component == ".") || (component == "..") {
+                            if (component.as_str() == ".") || (component.as_str() == "..") {
                                 return Err(LavaTorrentError::MalformedTorrent(Cow::Borrowed(
                                     r#""path" contains "." or ".."."#,
                                 )));
@@ -96,7 +99,13 @@ impl File {
                     r#""path" does not exist."#,
                 )));
             }
+        };
+
+        if key == "path" {
+            dict.remove("path");
         }
+
+        result
     }
 
     fn extract_file_extra_fields(dict: HashMap<String, BencodeElem>) -> Option<Dictionary> {
@@ -343,11 +352,11 @@ impl Torrent {
         let mut key = "name.utf-8";
         if !dict.contains_key(key) {
             key = "name";
-        } else {
-            dict.remove("name");
         }
-        match dict.remove(key) {
-            Some(BencodeElem::String(name)) => Ok(name),
+        // as in `extract_file_path()`: `name.utf-8` is read, not removed, so
+        // both keys survive in `extra_info_fields` and re-encoding is faithful
+        let result = match dict.get(key) {
+            Some(BencodeElem::String(name)) => Ok(name.clone()),
             Some(_) => {
                 return Err(LavaTorrentError::MalformedTorrent(Cow::Borrowed(
                     r#""name" does not map to a string (or maps to invalid UTF8)."#,
@@ -358,7 +367,13 @@ impl Torrent {
                     r#""name" does not exist."#,
                 )));
             }
+        };
+
+        if key == "name" {
+            dict.remove("name");
         }
+
+        result
     }
 
     fn extract_piece_length(

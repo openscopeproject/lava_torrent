@@ -66,7 +66,7 @@ impl BencodeElem {
         }
     }
 
-    fn parse(bytes: &mut ByteBuffer) -> Result<BencodeElem, LavaTorrentError> {
+    pub(crate) fn parse(bytes: &mut ByteBuffer) -> Result<BencodeElem, LavaTorrentError> {
         match Self::peek_byte(bytes)? {
             DICTIONARY_PREFIX => {
                 bytes.advance(1);
@@ -193,7 +193,7 @@ impl BencodeElem {
         }
     }
 
-    fn decode_bytes(bytes: &mut ByteBuffer) -> Result<BencodeElem, LavaTorrentError> {
+    pub(crate) fn decode_bytes(bytes: &mut ByteBuffer) -> Result<BencodeElem, LavaTorrentError> {
         match Self::decode_integer(bytes, STRING_DELIMITER) {
             Ok(BencodeElem::Integer(len)) => {
                 if let Ok(len) = util::i64_to_usize(len) {

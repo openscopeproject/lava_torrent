@@ -182,3 +182,38 @@ fn read_from_files_multiple_files() {
         Torrent::read_from_file("tests/files/tails-amd64-3.6.1.torrent").unwrap(),
     );
 }
+
+#[test]
+fn read_utf8_keys_torrent() {
+    let bytes = std::fs::read("tests/files/utf8-keys.torrent").unwrap();
+
+    assert_eq!(
+        Torrent::info_hash_from_bytes(&bytes).unwrap(),
+        "2c4d3e684f0946c62f5b7bb60c78eec045e6ecd2".to_owned(),
+    );
+
+    let parsed = Torrent::read_from_bytes(bytes).unwrap();
+
+    // the utf-8 keys win for `name` / `path`, the plain keys are kept as extra fields
+    assert_eq!(parsed.name, "foo".to_owned());
+    assert_eq!(
+        parsed.files.as_ref().unwrap()[0].path,
+        PathBuf::from("bar/a.txt"),
+    );
+    assert!(parsed
+        .extra_info_fields
+        .as_ref()
+        .unwrap()
+        .contains_key("name.utf-8"));
+    let file_extra = parsed.files.as_ref().unwrap()[0]
+        .extra_fields
+        .as_ref()
+        .unwrap();
+    assert!(file_extra.contains_key("path") && file_extra.contains_key("path.utf-8"));
+
+    // re-encoding must reproduce the original info dict
+    assert_eq!(
+        parsed.info_hash(),
+        "2c4d3e684f0946c62f5b7bb60c78eec045e6ecd2".to_owned(),
+    );
+}
